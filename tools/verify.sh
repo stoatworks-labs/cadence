@@ -22,7 +22,7 @@
 #   --pattern     the telecine really emits A A B B B C C D D D, read back
 #                 out of the picture by tagging every input frame with its
 #                 own grey level. Also 2:2 at 30->60 and 25->50.
-#   --adaptive    Adaptive Threshold at 0 IS Bob Linear and at 1 IS Weave,
+#   --adaptive    Motion Threshold at 0 IS Bob Linear and at 1 IS Weave,
 #                 byte for byte, and the middle is neither. A control whose
 #                 ends are two other modes is worth proving exactly.
 #   --swap        a swapped field order produces the two-forward-one-back
@@ -36,6 +36,21 @@
 #   --ring        a resize mid-run, and a Field Source change that resizes
 #                 the ring, rebuild it empty without a crash and without a
 #                 pixel of the old picture surviving.
+#   --glstate     every draw hands the host's GL context back as it found
+#                 it: every binding on every unit 0, unit 0 active, and the
+#                 viewport, clear colour and pixel-store alignment untouched.
+#                 A leak here is the HOST's bug report, never this plugin's.
+#   --alpha       where the input is transparent the output is (0,0,0,0) in
+#                 every mode, and an opaque clip's Fields lines are still
+#                 opaque black. Resolume hands an effect premultiplied alpha.
+#   --construct   the constructor, the first in the process included, takes
+#                 microseconds. Arena 7.29 deletes the SDK's prototype on
+#                 another thread while a slow one is still running.
+#   repeat        Resolume draws every instant two or three times -- preview,
+#                 output, a thumbnail -- at the same host time. The claims
+#                 above run again with every frame drawn three times, and a
+#                 run of each look drawn once and drawn three times must be
+#                 the same picture byte for byte.
 #   demo          that demo/plugin.js still carries the plugin's OWN five
 #                 shaders, character for character. The browser demo's whole
 #                 claim is that what it runs is this repository's GLSL, and two
@@ -201,7 +216,7 @@ TEST="$BUILD/cdtest"
 #---------------------------------------------------------------------------
 # The claims.
 #---------------------------------------------------------------------------
-for check in comb bob pattern adaptive swap lock ring; do
+for check in comb bob pattern adaptive swap lock ring glstate alpha construct; do
 	step "$check"
 	if "$TEST" --"$check"; then
 		pass "cdtest --$check"
@@ -209,6 +224,59 @@ for check in comb bob pattern adaptive swap lock ring; do
 		fail "cdtest --$check"
 	fi
 done
+
+#---------------------------------------------------------------------------
+# Repeat draws. Resolume draws one instant for its preview, its output and a
+# thumbnail, with SetTime handing over the same time each draw, and a plugin
+# that advances per DRAW rather than per elapsed time passes every
+# single-draw check above while being wrong in the host. Here it was every
+# claim at once: a field per draw, so Weave on Split paired two copies of one
+# picture and never combed, and the telecine's clock ran 1.25 to 1.5 times
+# fast.
+#---------------------------------------------------------------------------
+step "repeat: every claim with each frame drawn three times"
+for check in comb bob pattern swap lock ring; do
+	if "$TEST" --"$check" --repeat 3 >/dev/null 2>&1; then
+		pass "cdtest --$check --repeat 3"
+	else
+		fail "cdtest --$check --repeat 3 -- a repeat draw advanced the field stream"
+	fi
+done
+
+step "repeat: each look drawn once and three times is the same picture"
+repeat_dir=$( mktemp -d )
+repeat_looks=0
+repeat_same=0
+repeat_look() {
+	local name="$1"
+	shift
+	repeat_looks=$(( repeat_looks + 1 ))
+	if "$TEST" --size 320x180 --frames 90 "$@" --out "$repeat_dir/$name-1.png" >/dev/null 2>&1 \
+		&& "$TEST" --size 320x180 --frames 90 --repeat 3 "$@" --out "$repeat_dir/$name-3.png" >/dev/null 2>&1 \
+		&& cmp -s "$repeat_dir/$name-1.png" "$repeat_dir/$name-3.png"; then
+		repeat_same=$(( repeat_same + 1 ))
+	else
+		printf '   %s differs drawn three times\n' "$name"
+	fi
+}
+repeat_look weave
+repeat_look bob --set "Mode=1"
+repeat_look bob-swapped --set "Mode=1" --set "Swap Field Order=1"
+repeat_look telecine-bob-linear --set "Field Source=1" --set "Mode=2"
+repeat_look telecine-blend --set "Field Source=1" --set "Mode=3"
+repeat_look telecine-decision --set "Field Source=1" --set "Mode=4" --set "Show Decision=1"
+repeat_look break-itc-onset --set "Field Source=2" --set "Mode=5" --set "Break On Onset=1" --set "Break Interval=1" --tone
+repeat_look break-itc-interval --set "Field Source=2" --set "Mode=5" --set "Break Interval=0.2"
+repeat_look telecine-fields --set "Field Source=1" --set "Display=1"
+repeat_look split-filter-mix --set "Line Filter=0.5" --set "Mix=0.6"
+repeat_look pal-bottom-adaptive --set "Field Source=1" --set "Source Rate=1" --set "Field Rate=0" --set "Field Order=1" --set "Mode=4"
+rm -rf "$repeat_dir"
+printf '   %d of %d looks identical drawn once and drawn three times\n' "$repeat_same" "$repeat_looks"
+if (( repeat_same == repeat_looks )); then
+	pass "a repeat draw shows the frame already in hand and advances nothing"
+else
+	fail "repeat: a look changes when each frame is drawn three times"
+fi
 
 step "sweep: no control silently dead"
 if python3 tools/sweep.py --binary "$TEST" > /tmp/cadence-sweep.txt 2>&1; then
@@ -300,6 +368,24 @@ if [ "$(uname)" = "Darwin" ] && [ -d "$BUNDLE" ]; then
 	else
 		printf '   skipped: oxbow not built at %s\n' "$OXBOW"
 	fi
+fi
+
+# ---------------------------------------------------------------------------
+# Resolume's own preset menu.
+#
+# presets/arena.json is written by hand (there is no Preset control), and
+# the XML CMake compiles in is built from it by
+# stoatworks-backend/resolume-presets. It must be current. The kit lives outside this repo, so a machine
+# without the backend checkout skips that half.
+# ---------------------------------------------------------------------------
+step "Arena presets"
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ ! -f "$KIT" ]]; then
+	printf '   skipped: no kit at %s -- presets/arena/**.xml is UNCHECKED\n' "$KIT"
+elif python3 "$KIT" build . --check >/dev/null 2>&1; then
+	pass "presets/arena/**.xml agrees with presets/arena.json"
+else
+	fail "presets/arena/**.xml is stale: run $KIT build ."
 fi
 
 printf '\n'

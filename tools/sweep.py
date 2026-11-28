@@ -76,7 +76,7 @@ CONTEXT = {
     # An onset needs a spectrum to be an onset in. Break Interval is pushed
     # long so the interval does not fire on its own and mask it.
     "Break On Onset": ["Field Source=2", "Break Interval=1", "@tone", "@frames=120"],
-    "Adaptive Threshold": ["Mode=4"],
+    "Motion Threshold": ["Mode=4"],
     "Show Decision": ["Mode=4"],
     # Lock Time is a TIMING control, and this is the weakest entry in the
     # table -- see the note in the docstring. It needs the inverse telecine

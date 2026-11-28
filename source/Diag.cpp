@@ -7,6 +7,8 @@
 
 #if defined( _WIN32 )
 	#include <windows.h>
+#else
+	#include <sys/stat.h>
 #endif
 
 namespace cadence::diag
@@ -67,8 +69,12 @@ void createDirectories( const std::string& path )
 	}
 	CreateDirectoryA( path.c_str(), nullptr );
 #else
-	std::string command = "mkdir -p '" + path + "'";
-	(void)std::system( command.c_str() );
+	//mkdir(2) one component at a time, not `mkdir -p` through std::system:
+	//that forks a shell out of the host process -- milliseconds, on the GL
+	//thread -- and breaks on a home folder with a quote in its name.
+	for( size_t i = 1; i <= path.size(); ++i )
+		if( i == path.size() || path[ i ] == '/' )
+			::mkdir( path.substr( 0, i ).c_str(), 0755 );
 #endif
 }
 

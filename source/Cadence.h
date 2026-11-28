@@ -211,6 +211,12 @@ private:
 	const Field* fieldAt( long index ) const;
 	void pushField( long index, int parity, long sourceSerial );
 
+	/// Everything a NEW instant does and a repeat draw of the same instant
+	/// must not: advance the clock and the audio analysis, capture the
+	/// picture into the ring, and emit whatever fields are due. FF_FAIL only
+	/// when the ring cannot be allocated.
+	FFResult advance( const FFGLTextureStruct& picture );
+
 	/// Restart the pulldown at a different phase: an edit.
 	void cadenceBreak( double now, int cycle );
 
@@ -269,6 +275,14 @@ private:
 	audio::Analyser analyser;
 	Clock clock;
 	double hostTime = -1.0;
+
+	/// The host time of the last draw that advanced, and how many draws in a
+	/// row since have handed over the same time. Resolume draws one instant
+	/// two or three times -- preview, output, a thumbnail -- and every draw
+	/// here used to be a frame: a new ring slot, a new field, a 240th of a
+	/// second on the field clock. See ProcessOpenGL.
+	double lastHostTime = -1.0;
+	int repeatRun       = 0;
 
 	/// Counts frames so the sixtieth can log what the host's clock actually
 	/// looks like. One line, once, in the diag log.

@@ -15,8 +15,16 @@
 		cdtest --adaptive               adaptive at 0 is Bob Linear, at 1 is Weave
 		cdtest --swap                   swapped field order: 1 0 3 2 5 4
 		cdtest --ring                   a resize mid-run clears the ring
+		cdtest --glstate                the host's GL state survives every mode
+		cdtest --alpha                  nothing opaque appears where the input is clear
+		cdtest --construct              a constructor takes microseconds
 		cdtest --bench                  the render cost, 720p through 4K
 		cdtest --pipe                   raw frames in, raw frames out
+
+	`--repeat N` draws every frame N times at the same host time, the way
+	Resolume draws one instant for its preview, its output and a thumbnail.
+	It applies to everything above, so `--comb --repeat 3` is the comb claim
+	under Arena's draw pattern.
 
 	Every check has one flag, every flag has one claim, and every claim is
 	stated in the README's Status table with the number this printed.
@@ -69,6 +77,12 @@ using namespace cadence;
 
 namespace
 {
+/// Draws per frame at the same host time (`--repeat N`). Resolume draws one
+/// instant two or three times -- preview, output, a thumbnail -- and a plugin
+/// that steps per DRAW rather than per elapsed time runs fast under it while
+/// every single-draw harness passes.
+int g_repeat = 1;
+
 //---------------------------------------------------------------------------
 // A PNG writer. zlib ships with the OS, so this is a few chunk headers and a
 // CRC rather than a dependency.
@@ -437,7 +451,7 @@ std::map< std::string, Track > loadScript( const std::string& path, std::string&
 			continue;//blank or comment
 
 		//The name is everything up to the last token, because parameters have
-		//spaces in them ("Adaptive Threshold") and the value never does.
+		//spaces in them ("Motion Threshold") and the value never does.
 		std::vector< std::string > words;
 		std::string word;
 		while( in >> word )
@@ -557,11 +571,17 @@ public:
 		FFGLViewportStruct viewport = {};
 		viewport.width  = static_cast< FFUInt32 >( width );
 		viewport.height = static_cast< FFUInt32 >( height );
+		//InitGL runs in the host's context too: shaders, the quad's buffers.
+		glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+		if( checkState )
+			setHostState();
 		if( plugin.InitGL( &viewport ) != FF_SUCCESS )
 		{
 			std::fprintf( stderr, "InitGL failed -- see the diagnostics log for which shader\n" );
 			return false;
 		}
+		if( checkState )
+			compareHostState();
 		initialised = true;
 		return true;
 	}
@@ -575,12 +595,6 @@ public:
 		//so no time passes and the telecine never emits a second field. The
 		//unit is DECLARED rather than measured, because an absolute time
 		//handed over in a single frame is genuinely ambiguous.
-		plugin.SetClockScaleForTest( 1.0 );
-		plugin.SetTime( static_cast< double >( frame ) / fps );
-
-		if( tone )
-			injectSpectrum( plugin, frame );
-
 		const Image flipped = flipRows( source, width, height );
 		glBindTexture( GL_TEXTURE_2D, sourceTexture );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, flipped.data() );
@@ -597,12 +611,29 @@ public:
 		process.inputTextures       = inputs;
 		process.HostFBO             = outputFBO;
 
-		glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
-		glViewport( 0, 0, width, height );
-		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
-		glClear( GL_COLOR_BUFFER_BIT );
-		if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
-			return false;
+		//Every draw of the instant gets the same time, the same spectrum and
+		//the same picture: what Resolume hands over for its preview, its
+		//output and a thumbnail. The picture read back is the LAST draw's.
+		for( int pass = 0; pass < g_repeat; ++pass )
+		{
+			plugin.SetClockScaleForTest( 1.0 );
+			plugin.SetTime( static_cast< double >( frame ) / fps );
+
+			if( tone )
+				injectSpectrum( plugin, frame );
+
+			glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+			glViewport( 0, 0, width, height );
+			glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+			glClear( GL_COLOR_BUFFER_BIT );
+			glPixelStorei( GL_PACK_ALIGNMENT, 4 );
+			if( checkState )
+				setHostState();
+			if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
+				return false;
+			if( checkState )
+				compareHostState();
+		}
 
 		if( out != nullptr )
 		{
@@ -610,6 +641,7 @@ public:
 			glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
 			glPixelStorei( GL_PACK_ALIGNMENT, 1 );
 			glReadPixels( 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, raw.data() );
+			glPixelStorei( GL_PACK_ALIGNMENT, 4 );
 			*out = flipRows( raw, width, height );
 		}
 		return true;
@@ -620,7 +652,100 @@ public:
 	double fps = 60.0;
 	bool tone  = false;
 
+	/// --glstate: before every draw, put the context in a state of the host's
+	/// choosing -- FFGL's default bindings, plus a clear colour, a viewport
+	/// origin and pack/unpack alignments the plugin has no business touching
+	/// -- and after it, count every way the plugin left it different.
+	bool checkState = false;
+	std::map< std::string, int > leaks;
+	int stateChecks = 0;
+
 private:
+	/// Distinctive where the plugin must preserve a value, FFGL's default
+	/// where the plugin is entitled to assume one (every binding 0, unit 0).
+	static constexpr GLfloat kHostClear[ 4 ] = { 0.25f, 0.5f, 0.75f, 1.0f };
+	static constexpr int kHostUnits          = 8;
+
+	void setHostState()
+	{
+		while( glGetError() != GL_NO_ERROR )
+		{
+		}
+		glViewport( 3, 2, width - 5, height - 4 );
+		glClearColor( kHostClear[ 0 ], kHostClear[ 1 ], kHostClear[ 2 ], kHostClear[ 3 ] );
+		glPixelStorei( GL_PACK_ALIGNMENT, 8 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 2 );
+		glDisable( GL_BLEND );
+		glUseProgram( 0 );
+		glBindVertexArray( 0 );
+		glBindBuffer( GL_ARRAY_BUFFER, 0 );
+		for( int unit = kHostUnits - 1; unit >= 0; --unit )
+		{
+			glActiveTexture( GL_TEXTURE0 + unit );
+			glBindTexture( GL_TEXTURE_2D, 0 );
+		}
+		//The host's viewport is part of what the plugin draws into, so the
+		//composite has to land in it -- and it must also still be there after.
+		hostViewport[ 0 ] = 3;
+		hostViewport[ 1 ] = 2;
+		hostViewport[ 2 ] = width - 5;
+		hostViewport[ 3 ] = height - 4;
+	}
+
+	void compareHostState()
+	{
+		++stateChecks;
+		GLint value = 0;
+		GLint viewport[ 4 ] = {};
+		GLfloat clear[ 4 ]  = {};
+
+		glGetIntegerv( GL_FRAMEBUFFER_BINDING, &value );
+		if( static_cast< GLuint >( value ) != outputFBO )
+			++leaks[ "framebuffer binding" ];
+		glGetIntegerv( GL_VIEWPORT, viewport );
+		if( std::memcmp( viewport, hostViewport, sizeof( viewport ) ) != 0 )
+			++leaks[ "viewport" ];
+		glGetFloatv( GL_COLOR_CLEAR_VALUE, clear );
+		if( std::memcmp( clear, kHostClear, sizeof( clear ) ) != 0 )
+			++leaks[ "clear colour" ];
+		glGetIntegerv( GL_PACK_ALIGNMENT, &value );
+		if( value != 8 )
+			++leaks[ "GL_PACK_ALIGNMENT" ];
+		glGetIntegerv( GL_UNPACK_ALIGNMENT, &value );
+		if( value != 2 )
+			++leaks[ "GL_UNPACK_ALIGNMENT" ];
+		if( glIsEnabled( GL_BLEND ) )
+			++leaks[ "blend enabled" ];
+		glGetIntegerv( GL_CURRENT_PROGRAM, &value );
+		if( value != 0 )
+			++leaks[ "program" ];
+		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &value );
+		if( value != 0 )
+			++leaks[ "VAO" ];
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &value );
+		if( value != 0 )
+			++leaks[ "array buffer" ];
+		glGetIntegerv( GL_ACTIVE_TEXTURE, &value );
+		if( value != GL_TEXTURE0 )
+			++leaks[ "active texture unit" ];
+
+		//Reading a unit's binding means selecting it, which is itself state:
+		//put unit 0 back afterwards so this check does not leak either.
+		for( int unit = 0; unit < kHostUnits; ++unit )
+		{
+			glActiveTexture( GL_TEXTURE0 + unit );
+			glGetIntegerv( GL_TEXTURE_BINDING_2D, &value );
+			if( value != 0 )
+				++leaks[ "texture bound on unit " + std::to_string( unit ) ];
+		}
+		glActiveTexture( GL_TEXTURE0 );
+
+		if( glGetError() != GL_NO_ERROR )
+			++leaks[ "a GL error" ];
+	}
+
+	GLint hostViewport[ 4 ] = {};
+
 	void release()
 	{
 		if( outputFBO )
@@ -947,7 +1072,7 @@ int runPattern( int width, int height )
 //---------------------------------------------------------------------------
 // --adaptive
 //
-// Adaptive Threshold at 0 is Bob Linear and at 1 is Weave, byte for byte,
+// Motion Threshold at 0 is Bob Linear and at 1 is Weave, byte for byte,
 // on the moving card, over a run of frames. Both extremes go through the
 // same deinterlace() with the same arithmetic, which is what makes
 // "pixel-exact" a claim rather than a hope.
@@ -961,8 +1086,8 @@ int runAdaptive( int width, int height )
 		std::vector< const char* > b;
 	};
 	const Case cases[] = {
-		{ "threshold 0 == Bob Linear", { "Mode=4", "Adaptive Threshold=0" }, { "Mode=2" } },
-		{ "threshold 1 == Weave", { "Mode=4", "Adaptive Threshold=1" }, { "Mode=0" } },
+		{ "threshold 0 == Bob Linear", { "Mode=4", "Motion Threshold=0" }, { "Mode=2" } },
+		{ "threshold 1 == Weave", { "Mode=4", "Motion Threshold=1" }, { "Mode=0" } },
 	};
 
 	auto renderRun = [ & ]( const std::vector< const char* >& settings, std::vector< Image >& frames ) {
@@ -1008,7 +1133,7 @@ int runAdaptive( int width, int height )
 	//two other modes and whose middle is one of them is a two-way switch.
 	{
 		std::vector< Image > mid, bob, weave;
-		if( !renderRun( { "Mode=4", "Adaptive Threshold=0.15" }, mid ) || !renderRun( { "Mode=2" }, bob ) || !renderRun( { "Mode=0" }, weave ) )
+		if( !renderRun( { "Mode=4", "Motion Threshold=0.15" }, mid ) || !renderRun( { "Mode=2" }, bob ) || !renderRun( { "Mode=0" }, weave ) )
 			return 1;
 		size_t fromBob = 0, fromWeave = 0;
 		for( size_t f = kSettle; f < mid.size(); ++f )
@@ -1345,6 +1470,213 @@ int runLock( int width, int height )
 }
 
 //---------------------------------------------------------------------------
+// --glstate
+//
+// The plugin draws inside the host's GL context, and whatever it leaves
+// behind is the host's problem for the rest of the frame. FFGL's contract is
+// that a plugin returns the context in the state it was handed: every
+// binding back to 0, unit 0 active, and everything else -- viewport, clear
+// colour, pixel-store alignment -- exactly as it was. Each case runs long
+// enough to hit every path that touches state: the first frame and a resize
+// (which allocate and clear the ring), the inverse telecine's readback, and
+// the three-texture composite.
+//---------------------------------------------------------------------------
+int runGlState( int width, int height )
+{
+	struct Case
+	{
+		const char* name;
+		std::vector< const char* > settings;
+	};
+	const Case cases[] = {
+		{ "Split, Weave", { "Field Source=0", "Mode=0" } },
+		{ "Split, Bob", { "Field Source=0", "Mode=1" } },
+		{ "Telecine, Adaptive, Line Filter", { "Field Source=1", "Mode=4", "Line Filter=0.5" } },
+		{ "Cadence Break, Inverse Telecine", { "Field Source=2", "Mode=5", "Break Interval=0" } },
+		{ "Telecine, Fields", { "Field Source=1", "Display=1" } },
+	};
+
+	int failures = 0;
+	for( const Case& c : cases )
+	{
+		Session session( width, height, 60.0 );
+		for( const char* s : c.settings )
+			if( !session.set( s ) )
+				return 1;
+		session.checkState = true;
+		if( !session.init() )
+			return 1;
+
+		int frame = 0;
+		for( ; frame < 30; ++frame )
+			if( !session.render( buildCard( width, height, frame ), frame, nullptr ) )
+				return 1;
+		//A resize: the ring is destroyed, reallocated and cleared mid-frame.
+		session.resize( width / 2, height / 2 );
+		for( int i = 0; i < 10; ++i, ++frame )
+			if( !session.render( buildCard( width / 2, height / 2, frame ), frame, nullptr ) )
+				return 1;
+
+		int leaked = 0;
+		std::string what;
+		for( const auto& leak : session.leaks )
+		{
+			leaked += leak.second;
+			what += "  " + leak.first + " x" + std::to_string( leak.second );
+		}
+		std::printf( "glstate %-34s InitGL + %d draws checked, %d left changed%s\n", c.name, session.stateChecks - 1, leaked, what.c_str() );
+		if( leaked != 0 )
+			++failures;
+	}
+
+	std::printf( "%s\n", failures == 0 ? "glstate: every draw hands the host's GL state back as it found it" : "glstate: FAILURES" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --alpha
+//
+// An effect's input and output are PREMULTIPLIED in Resolume. Where the
+// input is fully transparent nothing of the effect's own may appear -- no
+// colour and no coverage -- or a layer that is mostly empty, a logo with an
+// alpha channel, lays the effect over every layer beneath it. Asserted for
+// every mode under both displays, with and without Line Filter, on a clip
+// whose picture is a moving opaque bar on a transparent ground.
+//
+// And the other half: on an OPAQUE picture, Fields' unlit lines are still
+// opaque black, so an opaque clip looks exactly as it always did.
+//---------------------------------------------------------------------------
+int runAlpha( int width, int height )
+{
+	int failures = 0;
+	const int barW = 12;
+	auto barAt = [ & ]( int frame ) { return 20 + 3 * frame; };
+
+	//The transparent ground: every column well clear of where the bar goes.
+	auto clearColumn = [ & ]( int x, int frames ) { return x > barAt( frames ) + barW + 8; };
+
+	size_t worstClear = 0;
+	int cases         = 0;
+	for( int display = 0; display <= 1; ++display )
+		for( int mode = 0; mode < Cadence::kModeCount; ++mode )
+			for( int filter = 0; filter <= 1; ++filter )
+			{
+				if( display == 1 && filter == 1 )
+					continue;//Line Filter is Progressive only
+				Session session( width, height, 60.0 );
+				if( !session.set( "Field Source=1" ) || !session.set( "Mode=" + std::to_string( mode ) )
+				    || !session.set( "Display=" + std::to_string( display ) )
+				    || !session.set( filter ? "Line Filter=0.6" : "Line Filter=0" ) || !session.init() )
+					return 1;
+
+				const int frames = 24;
+				size_t opaqueOnClear = 0;
+				Image out;
+				for( int frame = 0; frame < frames; ++frame )
+				{
+					Image source( static_cast< size_t >( width ) * height * 4, 0 );
+					paint( source, width, height, barAt( frame ), 0, barAt( frame ) + barW, height, 255, 255, 255 );
+					if( !session.render( source, frame, &out ) )
+						return 1;
+					if( frame < kSettle )
+						continue;
+					for( int y = 0; y < height; ++y )
+						for( int x = 0; x < width; ++x )
+						{
+							if( !clearColumn( x, frames ) )
+								continue;
+							const size_t i = ( static_cast< size_t >( y ) * width + x ) * 4;
+							if( out[ i ] | out[ i + 1 ] | out[ i + 2 ] | out[ i + 3 ] )
+								++opaqueOnClear;
+						}
+				}
+				++cases;
+				worstClear = std::max( worstClear, opaqueOnClear );
+				if( opaqueOnClear != 0 )
+				{
+					++failures;
+					std::printf( "  Mode %d, Display %d, Line Filter %s: %zu pixels on the transparent ground are not (0,0,0,0)\n",
+					             mode, display, filter ? "0.6" : "0", opaqueOnClear );
+				}
+			}
+	std::printf( "alpha transparent ground: %d mode/display/filter cases, worst %zu pixels not transparent\n", cases, worstClear );
+
+	//The opaque half: Fields on an opaque picture leaves its unlit rows
+	//opaque black, exactly.
+	{
+		Session session( width, height, 60.0 );
+		if( !session.set( "Field Source=0" ) || !session.set( "Display=1" ) || !session.init() )
+			return 1;
+		Image out;
+		size_t wrong = 0, unlit = 0;
+		for( int frame = 0; frame < 12; ++frame )
+		{
+			if( !session.render( buildCard( width, height, frame ), frame, &out ) )
+				return 1;
+			if( frame < kSettle )
+				continue;
+			long fieldA = 0, fieldB = 0, shown = 0, serialA = 0, serialB = 0;
+			session.Plugin().LastPresentationForTest( fieldA, fieldB, shown, serialA, serialB );
+			const int litParity = static_cast< int >( fieldA & 1 );
+			for( int y = 0; y < height; ++y )
+			{
+				if( ( y & 1 ) == litParity )
+					continue;
+				for( int x = 0; x < width; ++x )
+				{
+					const size_t i = ( static_cast< size_t >( y ) * width + x ) * 4;
+					++unlit;
+					if( out[ i ] != 0 || out[ i + 1 ] != 0 || out[ i + 2 ] != 0 || out[ i + 3 ] != 255 )
+						++wrong;
+				}
+			}
+		}
+		std::printf( "alpha opaque card, Fields: %zu unlit pixels, %zu not opaque black\n", unlit, wrong );
+		if( wrong != 0 || unlit == 0 )
+			++failures;
+	}
+
+	std::printf( "%s\n", failures == 0 ? "alpha: nothing appears where the input is transparent, and an opaque clip is unchanged"
+	                                   : "alpha: FAILURES" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --construct
+//
+// Arena 7.29 builds a new instance on one thread while it deinitialises the
+// plugin on another, and the SDK's instantiateGL reads its prototype again
+// AFTER the plugin constructor returns. A slow constructor is the window the
+// prototype is deleted in: 16 ms crashed Arena on every preset load in a
+// sibling plugin. So the constructor -- including the FIRST in a process,
+// which is the one that used to set up the log -- must take microseconds.
+// Has to run before anything else in the process constructs a Cadence.
+//---------------------------------------------------------------------------
+int runConstruct()
+{
+	using clock = std::chrono::steady_clock;
+	constexpr double kLimitMicroseconds = 1000.0;
+
+	double first = 0.0, worst = 0.0;
+	for( int i = 0; i < 50; ++i )
+	{
+		const auto start = clock::now();
+		Cadence* plugin  = new Cadence();
+		const auto end   = clock::now();
+		delete plugin;
+		const double us = std::chrono::duration< double, std::micro >( end - start ).count();
+		if( i == 0 )
+			first = us;
+		worst = std::max( worst, us );
+	}
+
+	std::printf( "construct: first %.1f us, slowest of 50 %.1f us (limit %.0f us)\n", first, worst, kLimitMicroseconds );
+	const bool ok = worst < kLimitMicroseconds;
+	std::printf( "%s\n", ok ? "construct: a constructor takes microseconds, the first one included" : "construct: FAILED" );
+	return ok ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
 // --bench
 //---------------------------------------------------------------------------
 double benchAt( const std::vector< std::string >& settings, int width, int height, int frames, double fps )
@@ -1542,6 +1874,10 @@ void usage()
 		"  --swap            swapped field order: 1 0 3 2 5 4\n"
 		"  --lock            inverse telecine: a clean cadence settles; a break combs until it re-locks\n"
 		"  --ring            a resize mid-run rebuilds the ring empty, no crash\n"
+		"  --glstate         every draw leaves the host's GL state as it found it\n"
+		"  --alpha           transparent input stays transparent in every mode\n"
+		"  --construct       the constructor takes microseconds, the first one included\n"
+		"  --repeat N        draw every frame N times at the same time, as Resolume does\n"
 		"  --bench           time ProcessOpenGL at 720p through 4K\n"
 		"  --pipe            raw RGBA frames on stdin, raw RGBA frames on stdout\n"
 		"  --script PATH     parameter cues for --pipe: 'frame Parameter Name value'\n"
@@ -1562,6 +1898,7 @@ int main( int argc, char** argv )
 	bool wantList = false, wantComb = false, wantBob = false, wantPattern = false;
 	bool wantAdaptive = false, wantSwap = false, wantRing = false, wantBench = false;
 	bool wantLock = false, wantPipe = false;
+	bool wantGlState = false, wantAlpha = false, wantConstruct = false;
 	std::vector< std::string > settings;
 
 	for( int i = 1; i < argc; ++i )
@@ -1624,6 +1961,14 @@ int main( int argc, char** argv )
 			wantBench = true;
 		else if( argument == "--pipe" )
 			wantPipe = true;
+		else if( argument == "--glstate" )
+			wantGlState = true;
+		else if( argument == "--alpha" )
+			wantAlpha = true;
+		else if( argument == "--construct" )
+			wantConstruct = true;
+		else if( argument == "--repeat" && hasNext )
+			g_repeat = std::atoi( argv[ ++i ] );
 		else
 		{
 			std::fprintf( stderr, "unknown argument: %s\n", argument.c_str() );
@@ -1632,11 +1977,16 @@ int main( int argc, char** argv )
 		}
 	}
 
-	if( width <= 0 || height <= 0 || frames <= 0 || fps <= 0.0 )
+	if( width <= 0 || height <= 0 || frames <= 0 || fps <= 0.0 || g_repeat <= 0 )
 	{
-		std::fprintf( stderr, "width, height, frames and fps must all be positive\n" );
+		std::fprintf( stderr, "width, height, frames, fps and repeat must all be positive\n" );
 		return 2;
 	}
+
+	//First, before anything in this process has constructed a Cadence: the
+	//first construction is the one being timed.
+	if( wantConstruct )
+		return runConstruct();
 
 	//No GL needed, so answered before a context is made -- which means it
 	//still works on a machine where creating one fails, and in CI.
@@ -1702,10 +2052,15 @@ int main( int argc, char** argv )
 		result |= runLock( checkW, checkH );
 	if( wantRing )
 		result |= runRing( checkW, checkH );
+	if( wantGlState )
+		result |= runGlState( checkW, checkH );
+	if( wantAlpha )
+		result |= runAlpha( checkW, checkH );
 	if( wantBench )
 		result |= runBench( settings, frames, fps );
 
-	if( wantComb || wantBob || wantPattern || wantAdaptive || wantSwap || wantLock || wantRing || wantBench )
+	if( wantComb || wantBob || wantPattern || wantAdaptive || wantSwap || wantLock || wantRing || wantGlState || wantAlpha
+	    || wantBench )
 	{
 		CGLSetCurrentContext( nullptr );
 		CGLDestroyContext( context );

@@ -75,10 +75,16 @@ void PassBuffer::Clear()
 	if( fboID == 0 )
 		return;
 
-	GLint previousFBO           = 0;
-	GLint previousViewport[ 4 ] = { 0, 0, 0, 0 };
+	//The clear colour is the host's state as much as the framebuffer is, and
+	//this runs inside ProcessOpenGL whenever the ring is rebuilt. Left at
+	//transparent black, every glClear the host makes afterwards without
+	//setting its own colour first clears to ours.
+	GLint previousFBO            = 0;
+	GLint previousViewport[ 4 ]  = { 0, 0, 0, 0 };
+	GLfloat previousClear[ 4 ]   = { 0.0f, 0.0f, 0.0f, 0.0f };
 	glGetIntegerv( GL_FRAMEBUFFER_BINDING, &previousFBO );
 	glGetIntegerv( GL_VIEWPORT, previousViewport );
+	glGetFloatv( GL_COLOR_CLEAR_VALUE, previousClear );
 
 	glBindFramebuffer( GL_FRAMEBUFFER, fboID );
 	glViewport( 0, 0, width, height );
@@ -87,6 +93,7 @@ void PassBuffer::Clear()
 
 	glBindFramebuffer( GL_FRAMEBUFFER, previousFBO );
 	glViewport( previousViewport[ 0 ], previousViewport[ 1 ], previousViewport[ 2 ], previousViewport[ 3 ] );
+	glClearColor( previousClear[ 0 ], previousClear[ 1 ], previousClear[ 2 ], previousClear[ 3 ] );
 }
 
 void PassBuffer::GenerateMipmaps()

@@ -55,7 +55,7 @@ jobs:
       - name: Checks that need no GPU
         run: |
           ./build/cdtest --list
-          ./build/cdtest --list | grep -q "Adaptive Threshold"
+          ./build/cdtest --list | grep -q "Motion Threshold"
           ./build/cdtest --list | grep -q "about"
 
       # Uploading is not only for the artefact. This repo has no package

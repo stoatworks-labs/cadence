@@ -25,7 +25,7 @@ int SourceRateFromOption( float optionValue );
 /// The option VALUE of Field Rate, to hertz: 50 or 60.
 int FieldRateFromOption( float optionValue );
 
-/// Adaptive Threshold, in colour units. Linear, and deliberately the whole
+/// Motion Threshold, in colour units. Linear, and deliberately the whole
 /// 0..1: at 0 every non-identical pixel bobs, at 1 nothing can exceed it and
 /// every pixel weaves. Those two ends are the harness's `--adaptive` claim.
 float AdaptiveThresholdFromParam( float value );

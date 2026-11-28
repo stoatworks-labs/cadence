@@ -1,5 +1,7 @@
 #include "Cadence.h"
 
+#include "ArenaPresets.h"
+
 #include "Controls.h"
 #include "Diag.h"
 #include "Shaders.h"
@@ -77,6 +79,59 @@ int optionValue( float value, int count )
 {
 	return std::clamp( static_cast< int >( std::lround( value ) ), 0, count - 1 );
 }
+
+/// A draw whose host time moved by less than this is the same instant drawn
+/// again, not a new frame: Resolume draws one instant for the preview, the
+/// output and a thumbnail. Half a millisecond is 2000 fps, which no real frame
+/// rate reaches.
+constexpr double kRepeatSeconds = 0.0005;
+
+/// More repeats in a row than any host draws one instant for. Past this the
+/// clock is stuck -- a host that never advances it -- and every draw counts
+/// as a frame again, as it did before repeats were detected at all.
+constexpr int kMaxRepeats = 8;
+
+/// A texture bound on one unit for the life of a pass, and unbound from THAT
+/// unit when it goes. ffglex's ScopedSamplerActivation resets the active unit
+/// to 0 on exit, so a Scoped2DTextureBinding on unit 1 destroyed after the
+/// activation for unit 2 unbinds unit 0 instead and leaves unit 1 holding a
+/// ring slot -- in the host's context, after the plugin has returned, which
+/// the FFGL default-state contract forbids.
+class UnitTexture
+{
+public:
+	UnitTexture( GLuint unit, GLuint texture )
+		: unit( unit )
+	{
+		glActiveTexture( GL_TEXTURE0 + unit );
+		glBindTexture( GL_TEXTURE_2D, texture );
+	}
+
+	~UnitTexture()
+	{
+		glActiveTexture( GL_TEXTURE0 + unit );
+		glBindTexture( GL_TEXTURE_2D, 0 );
+		glActiveTexture( GL_TEXTURE0 );
+	}
+
+	UnitTexture( const UnitTexture& )            = delete;
+	UnitTexture& operator=( const UnitTexture& ) = delete;
+
+private:
+	GLuint unit;
+};
+} // namespace
+
+namespace
+{
+// The preset installer logs once, from the first constructor in Resolume, which
+// can come before InitGL has opened the log: open it here (idempotent, and
+// mkdir(2) rather than a shell) rather than lose the line.
+void presetLog( const std::string& message )
+{
+	cadence::diag::init();
+	cadence::diag::info( message );
+}
 } // namespace
 
 Cadence::Cadence()
@@ -152,7 +207,7 @@ Cadence::Cadence()
 		SetParamElementInfo( PT_AUDIO, static_cast< unsigned int >( i ), "", 0.0f );
 
 	declareOptions( PT_MODE, "Mode", kModeNames, kModeCount );
-	SetParamInfof( PT_THRESHOLD, "Adaptive Threshold", FF_TYPE_STANDARD );
+	SetParamInfof( PT_THRESHOLD, "Motion Threshold", FF_TYPE_STANDARD );
 	SetParamInfof( PT_LOCK, "Lock Time", FF_TYPE_STANDARD );
 	SetParamInfof( PT_SHOW_DECISION, "Show Decision", FF_TYPE_BOOLEAN );
 
@@ -188,12 +243,27 @@ Cadence::Cadence()
 
 	FFGLLog::LogToHost( "Created Cadence effect" );
 
-	diag::init();
+	//No diag::init() here: the first one in a process creates the log folder
+	//and writes a line, milliseconds, and a constructor must take
+	//microseconds. Arena 7.29 builds a new instance while it deinitialises the
+	//old plugin on another thread, and the SDK's instantiateGL reads its
+	//prototype again after this returns -- a slow constructor is the window
+	//the prototype gets deleted in. InitGL runs after that last read.
+
+	// Resolume's own preset menu: write the bundled presets into its preset
+	// folder before Arena reads it. Once per process, the first construction --
+	// Arena's plugin scan at startup, not a preset being opened -- and nothing
+	// outside Resolume; every later construction returns at once. That first
+	// one is the only time presetLog opens the log from here.
+	stoatworks::arena_presets::installBundled( &presetLog );
 }
 
 //---------------------------------------------------------------------------
 FFResult Cadence::InitGL( const FFGLViewportStruct* vp )
 {
+	//Once per process; a no-op after the first instance. See the constructor.
+	diag::init();
+
 	//The GL strings first, and unconditionally: when a shader will not
 	//compile it is almost always the driver or the GL version, and knowing
 	//which machine reported what is most of the diagnosis.
@@ -237,7 +307,9 @@ FFResult Cadence::InitGL( const FFGLViewportStruct* vp )
 	}
 
 	clearRing();
-	frameSerial = 0;
+	frameSerial  = 0;
+	lastHostTime = -1.0;
+	repeatRun    = 0;
 
 	diag::info( "initialised, ring up to " + std::to_string( kMaxRing ) + " frames" );
 
@@ -393,10 +465,8 @@ float Cadence::sameParityDifference( const Field& current, const Field& twoBack 
 		diffGrid.ResizeViewPort();
 		ScopedShaderBinding shader( diffShader.GetGLID() );
 
-		ScopedSamplerActivation sampler0( 0 );
-		Scoped2DTextureBinding a( textureOfSerial( current.sourceSerial ) );
-		ScopedSamplerActivation sampler1( 1 );
-		Scoped2DTextureBinding b( textureOfSerial( twoBack.sourceSerial ) );
+		UnitTexture a( 0, textureOfSerial( current.sourceSerial ) );
+		UnitTexture b( 1, textureOfSerial( twoBack.sourceSerial ) );
 
 		diffShader.Set( "FieldA", 0 );
 		diffShader.Set( "FieldB", 1 );
@@ -425,7 +495,10 @@ float Cadence::sameParityDifference( const Field& current, const Field& twoBack 
 		//and reduce passes have run, which is early in the frame; the cost
 		//is on the record in the README's bench table, Inverse Telecine
 		//against Weave.
-		glPixelStorei( GL_PACK_ALIGNMENT, 1 );
+		//
+		//No glPixelStorei: pack alignment only spaces ROWS, this is one row,
+		//and GL_PACK_ALIGNMENT is the host's state -- setting it to 1 here
+		//and leaving it there changed every readback the host made after.
 		glReadPixels( 0, 0, kReduceWidth, 1, GL_RGBA, GL_FLOAT, sums );
 	}
 
@@ -437,25 +510,10 @@ float Cadence::sameParityDifference( const Field& current, const Field& twoBack 
 }
 
 //---------------------------------------------------------------------------
-FFResult Cadence::ProcessOpenGL( ProcessOpenGLStruct* pGL )
+FFResult Cadence::advance( const FFGLTextureStruct& picture )
 {
-	if( pGL->numInputTextures < 1 || pGL->inputTextures[ 0 ] == nullptr )
-		return FF_FAIL;
-
-	const FFGLTextureStruct& picture = *pGL->inputTextures[ 0 ];
-	if( picture.Width == 0 || picture.Height == 0 )
-		return FF_FAIL;
-
 	const int pictureWidth  = static_cast< int >( picture.Width );
 	const int pictureHeight = static_cast< int >( picture.Height );
-
-	//The host's viewport, read before anything of ours changes it.
-	//`ScopedFBOBinding` restores the framebuffer binding and only that (SDK
-	//b1afaf9): every pass's ResizeViewPort() leaks into the pass after it,
-	//and the composite, which draws to the host's own framebuffer, would
-	//inherit the 16x1 reduce viewport and paint sixteen pixels.
-	GLint hostViewport[ 4 ] = { 0, 0, 0, 0 };
-	glGetIntegerv( GL_VIEWPORT, hostViewport );
 
 	//---------------------------------------------------------------------
 	// Time. The clock measures the host's unit rather than assuming it:
@@ -477,11 +535,9 @@ FFResult Cadence::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	//---------------------------------------------------------------------
 	const int source   = optionValue( params[ PT_SOURCE ], kSourceCount );
 	const int mode     = optionValue( params[ PT_MODE ], kModeCount );
-	const int display  = optionValue( params[ PT_DISPLAY ], kDisplayCount );
 	const int sourceRate = SourceRateFromOption( params[ PT_SOURCE_RATE ] );
 	const int fieldRate  = FieldRateFromOption( params[ PT_FIELD_RATE ] );
 	const bool bottomFirst = params[ PT_FIELD_ORDER ] >= 0.5f;
-	const bool swap        = params[ PT_SWAP ] >= 0.5f;
 	const bool onsetBreaks = params[ PT_BREAK_ONSET ] >= 0.5f;
 	const float lockSeconds   = LockSecondsFromParam( params[ PT_LOCK ] );
 	const float breakInterval = BreakIntervalFromParam( params[ PT_BREAK_INTERVAL ] );
@@ -614,6 +670,73 @@ FFResult Cadence::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		}
 	}
 
+	return FF_SUCCESS;
+}
+
+//---------------------------------------------------------------------------
+FFResult Cadence::ProcessOpenGL( ProcessOpenGLStruct* pGL )
+{
+	if( pGL->numInputTextures < 1 || pGL->inputTextures[ 0 ] == nullptr )
+		return FF_FAIL;
+
+	const FFGLTextureStruct& picture = *pGL->inputTextures[ 0 ];
+	if( picture.Width == 0 || picture.Height == 0 )
+		return FF_FAIL;
+
+	//The host's viewport, read before anything of ours changes it.
+	//`ScopedFBOBinding` restores the framebuffer binding and only that (SDK
+	//b1afaf9): every pass's ResizeViewPort() leaks into the pass after it,
+	//and the composite, which draws to the host's own framebuffer, would
+	//inherit the 16x1 reduce viewport and paint sixteen pixels.
+	GLint hostViewport[ 4 ] = { 0, 0, 0, 0 };
+	glGetIntegerv( GL_VIEWPORT, hostViewport );
+
+	//---------------------------------------------------------------------
+	// A new instant, or the same one drawn again?
+	//
+	// Resolume draws each instant two or three times -- the preview, the
+	// output, a thumbnail -- with SetTime handing over the same time each
+	// draw. Every draw used to be a frame: a new ring slot, a new field, and
+	// a 240th of a second on the clamped field clock. Under Split that is a
+	// field per DRAW, so the two fields Weave pairs came from one picture and
+	// the default look never combed at all, and at two draws Bob showed the
+	// same parity on every output frame; under the telecine the field clock
+	// ran 1.25 to 1.5 times fast, and the ring held a half or a third as much
+	// time as the cadence looks back over.
+	//
+	// So a draw whose host time has not moved re-presents the fields already
+	// in hand and advances nothing. It still composites -- from the same
+	// fields, with whatever the controls say now -- so every view of one
+	// instant is the same picture. lastHostTime does not move on a repeat,
+	// so a run of tiny steps cannot creep forward into looking like a frame;
+	// more than kMaxRepeats in a row is a clock that has stopped, and every
+	// draw counts again.
+	//
+	// The step is in seconds once the clock unit is known and in raw host
+	// units before. A real frame at 60 fps is 0.0167 s or 16.7 ms and a
+	// repeat is exactly 0 in both, so an undecided unit cannot fool it.
+	//---------------------------------------------------------------------
+	bool repeated = false;
+	if( hostTime >= 0.0 && lastHostTime >= 0.0 && fieldCount > 0 && ringSize > 0 )
+	{
+		const double scale = clock.ClockScale() > 0.0 ? clock.ClockScale() : 1.0;
+		const double step  = ( hostTime - lastHostTime ) * scale;
+		if( step >= 0.0 && step < kRepeatSeconds )
+			repeated = ++repeatRun <= kMaxRepeats;
+		else
+			repeatRun = 0;
+	}
+	if( !repeated )
+	{
+		lastHostTime = hostTime;
+		if( advance( picture ) != FF_SUCCESS )
+			return FF_FAIL;
+	}
+
+	const int mode    = optionValue( params[ PT_MODE ], kModeCount );
+	const int display = optionValue( params[ PT_DISPLAY ], kDisplayCount );
+	const bool swap   = params[ PT_SWAP ] >= 0.5f;
+
 	//---------------------------------------------------------------------
 	// 3. Presentation. Which two fields the deinterlacer sees, and which
 	//    one it is showing.
@@ -697,12 +820,9 @@ FFResult Cadence::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 		ScopedShaderBinding shader( compositeShader.GetGLID() );
 
-		ScopedSamplerActivation sampler0( 0 );
-		Scoped2DTextureBinding input( picture.Handle );
-		ScopedSamplerActivation sampler1( 1 );
-		Scoped2DTextureBinding textureA( textureOfSerial( a->sourceSerial ) );
-		ScopedSamplerActivation sampler2( 2 );
-		Scoped2DTextureBinding textureB( textureOfSerial( b->sourceSerial ) );
+		UnitTexture input( 0, picture.Handle );
+		UnitTexture textureA( 1, textureOfSerial( a->sourceSerial ) );
+		UnitTexture textureB( 2, textureOfSerial( b->sourceSerial ) );
 
 		const FFGLTexCoords maxCoords = GetMaxGLTexCoords( picture );
 		compositeShader.Set( "InputTexture", 0 );

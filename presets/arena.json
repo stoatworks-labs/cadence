@@ -1,0 +1,106 @@
+{
+  "SW Cadence": {
+    "kind": "effect",
+    "uid": "CD01",
+    "keep": [
+      "Field Order",
+      "Break On Onset",
+      "Audio",
+      "Show Decision",
+      "Mix",
+      "Opacity"
+    ],
+    "presets": [
+      {
+        "name": "Bob Bounce",
+        "params": {
+          "Source Rate": "24",
+          "Field Rate": "60",
+          "Motion Threshold": 0.15,
+          "Line Filter": 0.0,
+          "Swap Field Order": false,
+          "Break Interval": 0.43,
+          "Lock Time": 0.5,
+          "Display": "Progressive",
+          "Field Source": "Split",
+          "Mode": "Bob"
+        }
+      },
+      {
+        "name": "Field Blend Ghosting",
+        "params": {
+          "Source Rate": "24",
+          "Field Rate": "60",
+          "Motion Threshold": 0.15,
+          "Line Filter": 0.0,
+          "Swap Field Order": false,
+          "Break Interval": 0.43,
+          "Lock Time": 0.5,
+          "Display": "Progressive",
+          "Field Source": "Split",
+          "Mode": "Blend"
+        }
+      },
+      {
+        "name": "Swapped Field Order",
+        "params": {
+          "Source Rate": "24",
+          "Field Rate": "60",
+          "Motion Threshold": 0.15,
+          "Line Filter": 0.0,
+          "Swap Field Order": true,
+          "Break Interval": 0.43,
+          "Lock Time": 0.5,
+          "Display": "Progressive",
+          "Field Source": "Split",
+          "Mode": "Bob"
+        }
+      },
+      {
+        "name": "2-3 Judder",
+        "params": {
+          "Source Rate": "24",
+          "Field Rate": "60",
+          "Motion Threshold": 0.15,
+          "Line Filter": 0.0,
+          "Swap Field Order": false,
+          "Break Interval": 0.43,
+          "Lock Time": 0.5,
+          "Display": "Progressive",
+          "Field Source": "Telecine",
+          "Mode": "Weave"
+        }
+      },
+      {
+        "name": "Inverse Telecine Mis-lock",
+        "params": {
+          "Source Rate": "24",
+          "Field Rate": "60",
+          "Motion Threshold": 0.15,
+          "Line Filter": 0.0,
+          "Swap Field Order": false,
+          "Break Interval": 0.3,
+          "Lock Time": 0.5,
+          "Display": "Progressive",
+          "Field Source": "Cadence Break",
+          "Mode": "Inverse Telecine"
+        }
+      },
+      {
+        "name": "CRT Fields",
+        "params": {
+          "Source Rate": "24",
+          "Field Rate": "60",
+          "Motion Threshold": 0.15,
+          "Line Filter": 0.0,
+          "Swap Field Order": false,
+          "Break Interval": 0.43,
+          "Lock Time": 0.5,
+          "Display": "Fields",
+          "Field Source": "Split",
+          "Mode": "Weave"
+        }
+      }
+    ]
+  }
+}

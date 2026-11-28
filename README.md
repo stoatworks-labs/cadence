@@ -8,10 +8,12 @@
 > collapses to Bob Linear and to Weave at its two extremes **byte for byte** (0 of
 > 2,995,200 bytes differ), and the 2:3 pattern is read back out of the picture
 > rather than checked against a second copy of the rule (see [Status](#status)). It
-> **has** now been registered, loaded and instantiated in **Resolume Arena 7.27.1 on
+> **has** been registered, loaded and instantiated in **Resolume Arena 7.27.1 on
 > Windows**, with its shaders compiling, but on a **software rasteriser**, not a GPU.
-> It's never run on a GPU in Resolume, and has never been instantiated in Arena on
-> macOS. Check it in your own rig before you trust it in a show.
+> v0.1.1 has run in **Arena 7.29 on macOS** on an Apple GPU, where its six presets
+> install, list and apply exactly, but only over a still picture: nobody has yet
+> watched it comb moving video in Resolume. v0.1.1 on Windows: WINDOWS_PENDING.
+> Check it in your own rig before you trust it in a show.
 
 Interlace, pulldown, and every way a deinterlacer gets it wrong, as an FFGL
 effect for [Resolume](https://resolume.com) Arena and Avenue. All the artefacts
@@ -119,7 +121,7 @@ are the same equation at different rates.
 
 *`Adaptive` with **Show Decision** on: white is where the two fields disagree
 enough that the pixel bobs, black is where they agree and it weaves. Everything
-that moved is white; everything that didn't is black. Move **Adaptive
+that moved is white; everything that didn't is black. Move **Motion
 Threshold** and watch the line between them: too high and combing leaks into the
 black, too low and still detail goes soft in the white.*
 
@@ -134,15 +136,15 @@ Interval*, or on an audio onset), *Source Rate* (24/25/30/60), *Field Rate*
 *Audio*.
 
 **Deinterlace:** *Mode* (`Weave`, `Bob`, `Bob Linear`, `Blend`, `Adaptive`,
-`Inverse Telecine`), *Adaptive Threshold*, *Lock Time*, *Show Decision*.
+`Inverse Telecine`), *Motion Threshold*, *Lock Time*, *Show Decision*.
 
 **Display:** *Display* (`Progressive`, or `Fields` for one field on its own
-lines with the rest black, which is what a CRT shows in one field period),
-*Line Filter*.
+lines with the rest black, which is what a CRT shows in one field period; where
+the clip is transparent, the black lines are transparent too), *Line Filter*.
 
 **Output:** *Mix*.
 
-Two worth knowing:
+Three worth knowing:
 
 - **Swap Field Order does nothing under Weave**, and that's correct: a weave
   uses both fields and doesn't care which came first. It shows up the moment a
@@ -150,21 +152,88 @@ Two worth knowing:
 - **Lock Time** decides whether the inverse telecine re-locks after an edit *at
   all*. Short, and it chases every break; long, and it never converges and sits
   on whatever it locked onto first.
+- **Motion Threshold was called Adaptive Threshold until v0.1.1.** FFGL cuts a
+  control's name at 16 characters, so Arena, its REST API, Companion and OSC
+  only ever saw "Adaptive Thresho". Resolume keeps a control by its name, so a
+  composition saved with the old one brings Motion Threshold back at its
+  default, 0.15: set it again if you'd moved it.
+
+## Presets in Resolume's own menu
+
+From v0.1.1 Cadence puts six presets in **Resolume's own preset menu** (the
+dropdown at the top of the effect's panel):
+
+- **Bob Bounce**: line-doubled fields, so still fine detail bounces a line.
+- **Field Blend Ghosting**: the two fields averaged, so anything moving leaves
+  a ghost.
+- **Swapped Field Order**: the fields shown in the wrong order, the
+  two-forward-one-back stutter. It's paired with Bob, because swapping does
+  nothing under Weave.
+- **2-3 Judder**: Telecine, 24 fps laid into 60 fields.
+- **Inverse Telecine Mis-lock**: Cadence Break, an edit about once a second,
+  into Inverse Telecine, so it keeps losing its lock and finding it again.
+- **CRT Fields**: Display set to Fields, each field on its own lines the way an
+  interlaced tube draws it.
+
+The plain combing look, Split into Weave, is the default, so Arena's own reset
+gives it. There's nothing to install. The first time Arena or Avenue loads
+Cadence, it writes them into
+`Documents/Resolume Arena/Presets/Video Effects/SW Cadence/` (Avenue's own
+folder in Avenue) before Resolume reads that folder, so they're there on the
+first launch. Loaded anywhere else, it writes nothing. The presets leave Field
+Order, Break On Onset, the Audio routing, Show Decision, Mix and Arena's own
+Opacity alone. Cadence only replaces a preset it wrote and you haven't changed:
+edit one and yours stays, delete one and it stays gone. Delete the folder to get
+them all back, or set the environment variable `STOATWORKS_ARENA_PRESETS=off` to
+stop it writing anything.
+
+## Fixed in v0.1.1
+
+- **The default look never combed in Resolume.** Resolume draws each instant two
+  or three times (its preview, its output, its thumbnails) at the same host
+  time, and Cadence counted every draw as a new field. Weave then paired two
+  copies of the same picture, so Split and Weave never combed; Bob showed one
+  field's parity on every frame; Swap Field Order lost its stutter; and the
+  telecine ran 1.25 to 1.5 times fast. A repeated draw now shows the fields
+  already in hand and advances nothing; more than eight in a row is a stopped
+  clock, and every draw counts again.
+- **Display: Fields laid opaque black stripes over transparent areas.** The
+  black lines now take the clip's own alpha, so a clip with a transparent
+  background no longer stripes every layer under it.
+- **The host's OpenGL state is handed back as it was found.** Cadence left a ring
+  texture bound on unit 1, left the pixel pack alignment at 1, and left the
+  clear colour at transparent black whenever it rebuilt its ring.
+- **The first instance no longer starts a shell.** It made its log folder with
+  `mkdir -p` through the shell, about 7 ms inside Resolume's plugin scan, and a
+  quote in the home folder's name broke it. The log now opens at `InitGL`, and
+  its folder is made with `mkdir(2)`.
+- **Adaptive Threshold is renamed Motion Threshold** (see *Controls*). A saved
+  composition's value comes back at the default.
+
+Known and not fixed yet: below 24 fps every frame counts as a jump in time, so
+Break On Onset can't fire and the telecine's clock runs slow.
 
 ## Status
 
-**v0.1.0, and still early days.** On 2026-09-21 an x64 Windows build was
-registered, loaded and instantiated in **Resolume Arena 7.27.1** (build 15990),
-and its shaders compiled there. That machine has no GPU: OpenGL came from **Mesa
-llvmpipe**, a software rasteriser, dropped in beside Arena. So the plugin has
-still **never run on a GPU in Resolume**, and has **never been instantiated in
-Arena on macOS** or installed into Extra Effects. Nothing was timed on Windows;
-the render cost below is macOS only.
+**v0.1.1, and still early days.** On 2026-09-21 an x64 Windows build of v0.1.0
+was registered, loaded and instantiated in **Resolume Arena 7.27.1** (build
+15990), and its shaders compiled there. That machine has no GPU: OpenGL came from
+**Mesa llvmpipe**, a software rasteriser, dropped in beside Arena. On 2026-11-28
+a local v0.1.1 build ran in **Arena 7.29 on macOS** on an Apple M4 Max GPU (its
+log has the `GL vendor` and `initialised` lines from Arena), and its six presets
+were checked there through the REST API. The contact sheet was shot over a still
+test card: CRT Fields draws its field lines, and the motion looks show the card
+unchanged, as they should when both fields of every pair are the same picture.
+So it has run on a GPU in Resolume, but nobody has watched it comb **moving
+video** there. v0.1.1 on Windows: WINDOWS_PENDING. Nothing was timed in a host;
+the render cost below is the harness on macOS.
 
 Everything else below is the offline harness, which drives the real plugin class
-without a window. Measured on an M4 Max, macOS 26.4.1, on 2026-09-21. Run it
-yourself with `tools/verify.sh`, which builds the universal bundle from scratch and
-takes about twelve seconds.
+without a window. Measured on an M4 Max, macOS 26.4.1; the table dates from
+2026-09-21, and the v0.1.1 rows from 2026-11-28. Run it yourself with
+`tools/verify.sh`, which builds the universal bundle from scratch and takes about
+fifteen seconds: 31 checks, or 28 without [oxbow](https://github.com/stoatworks-labs/oxbow)
+built beside the checkout.
 
 | Check | Result |
 | --- | --- |
@@ -176,26 +245,34 @@ takes about twelve seconds.
 | Inverse telecine | clean 2:3 settles and combs **0** frames once settled; after cadence breaks, **4** re-locks at Lock Time 0.05 s against **0** at 4 s |
 | A resize mid-run | ring rebuilt empty, **0** stale pixels, no crash — also across both Field Source changes |
 | No dead controls | all **14** swept parameters measurably change the picture |
+| Drawn three times a frame (v0.1.1) | `--comb`, `--bob`, `--pattern`, `--swap`, `--lock` and `--ring` all pass with `--repeat 3`, as Resolume draws; **11 of 11** looks are the same picture drawn once and drawn three times |
+| The host's GL state (v0.1.1) | `--glstate`: five mode cases, InitGL and 40 draws each, **0** bindings or settings left changed |
+| Transparent input (v0.1.1) | `--alpha`: 18 mode, display and filter cases on a clear ground, **0** pixels not transparent; an opaque card under Fields gets opaque black lines |
+| Constructor (v0.1.1) | `--construct`: the first in the process **12.2 µs**, the slowest of 50 19.2 µs (it was 7.1 ms) |
+| Arena presets (v0.1.1) | the XML compiled into the plugin matches `presets/arena.json` (the preset kit's `build . --check`) |
 | macOS binary | a local build is universal (`x86_64 arm64`), exports `plugMain`, plist correct, and ad-hoc signs |
 | What a host sees | `oxbow probe`: name `SW Cadence`, id `CD01`, type `effect` |
-| Windows x64 DLL | 374,272 B, `dumpbin /EXPORTS` shows `plugMain` |
-| In Resolume Arena 7.27.1 | listed among 112 video effects under its `idstring` `CD01`; applied from Arena's own effects browser; logged `GL vendor=Mesa renderer=llvmpipe … 4.5 (Core Profile)` then `initialised`, and Arena drew its inspector, groups and all; diag log clean of WARN/ERROR/FAIL |
+| Windows x64 DLL (v0.1.0) | 374,272 B, `dumpbin /EXPORTS` shows `plugMain` |
+| In Resolume Arena 7.27.1 (Windows, v0.1.0) | listed among 112 video effects under its `idstring` `CD01`; applied from Arena's own effects browser; logged `GL vendor=Mesa renderer=llvmpipe … 4.5 (Core Profile)` then `initialised`, and Arena drew its inspector, groups and all; diag log clean of WARN/ERROR/FAIL |
 | Headless on x64 Windows | `oxbow selftest`: **120 frames, gl error 0x0, PASS**, 921,600 of 921,600 pixels lit |
 | Host clock unit | seconds under oxbow, **milliseconds** under Arena — the detector met a real host for the first time |
-| Render cost (macOS) | **0.53 ms/frame at 1080p**, 2.14 ms at 4K (0.86 and 3.18 in Inverse Telecine, which adds a readback per field) |
+| In Resolume Arena 7.29 (macOS, v0.1.1) | loaded at Arena's start, wrote its six presets into the preset folder (one log line); all six listed under the effect, and adding it with each gives exactly the values `presets/arena.json` asks for. Ran on the GPU over a still card: see above |
+| v0.1.1 on Windows | WINDOWS_PENDING |
+| Render cost (macOS) | **0.52 ms/frame at 1080p**, 2.13 ms at 4K on 2026-11-28 (0.53 and 2.14 on 2026-09-21; 0.86 and 3.18 in Inverse Telecine, which adds a readback per field, measured then) |
 
-**Not done:** never run on a GPU in Resolume, and never instantiated in Arena on
-macOS; no frame timing on Windows; no long session, no composition save/reload
-and no preset recall in the host; no OpenFX port (not needed for 0.1.0); the
-[browser demo](https://cadence-demo.stoatworks-labs.com) runs the plugin's own
+**Not done:** never watched combing moving video in Resolume (the Arena run on
+macOS was over a still card); no frame timing in any host; no long session and no composition
+save/reload in the host (the preset check sets values and reads them back, which
+isn't a saved composition coming back); no OpenFX port (not needed for 0.1.x);
+the [browser demo](https://cadence-demo.stoatworks-labs.com) runs the plugin's own
 shaders but its CPU half is a hand port that nothing but a reader checks, and it
 has no audio side at all; no user guide, so the About block has three buttons rather
-than four; no factory presets; the audio path has only ever seen a synthetic
-click train, and no real audio reached it in Arena either. `ATTRIBUTIONS.md` is
-still a provisional hand copy in the shape the fleet's sync scripts generate;
-`source/StoatworksAbout.h` is generated from the project's registration now. See
-[AGENTS.md](AGENTS.md) for the full list of what's assumed rather than measured,
-and for the traps.
+than four; the audio path has only ever seen a synthetic click train, and no real
+audio reached it in Arena either; below 24 fps every frame counts as a jump in
+time (see *Fixed in v0.1.1*). `ATTRIBUTIONS.md` is still a provisional hand copy
+in the shape the fleet's sync scripts generate; `source/StoatworksAbout.h` is
+generated from the project's registration now. See [AGENTS.md](AGENTS.md) for the
+full list of what's assumed rather than measured, and for the traps.
 
 ## Build
 
@@ -235,6 +312,10 @@ The harness renders the real plugin class offline and checks one claim per flag:
 ./build/cdtest --swap                   # the two-forward-one-back stutter
 ./build/cdtest --lock                   # the inverse telecine locks, mis-locks, re-locks
 ./build/cdtest --ring                   # a resize mid-run clears the ring
+./build/cdtest --glstate                # the host's GL state comes back as it was
+./build/cdtest --alpha                  # transparent input stays transparent
+./build/cdtest --construct              # a constructor takes microseconds
+./build/cdtest --comb --repeat 3        # any claim, drawn three times a frame
 ./build/cdtest --bench                  # 720p through 4K
 python3 tools/sweep.py                  # no control is silently dead
 python3 demo/tools/check_shaders.py     # the browser demo runs THIS repo's GLSL
@@ -242,7 +323,21 @@ tools/verify.sh                         # all of it, from a fresh universal buil
 ```
 
 `--set "Name=value"` sets any control by its display name, repeatably, and
-`--tone` pushes a synthetic click train into the audio input.
+`--tone` pushes a synthetic click train into the audio input. `--repeat N`
+draws every frame N times at the same host time, the way Resolume draws its
+preview, output and thumbnails, and applies to every check above.
+
+The presets in Resolume's own menu are written by hand in
+`presets/arena.json`; the XML compiled into the plugin is built from it by the
+fleet's preset kit, and `verify.sh` fails if the two disagree:
+
+```bash
+python3 ~/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py build .
+```
+
+Then rebuild, restart Arena (it reads its preset folder once, at startup) and
+run the kit's `check .` against it. Without the backend checkout, `verify.sh`
+skips that step and says the XML is unchecked.
 
 It also runs as a filter, which is how a clip gets put through the plugin
 without a host:

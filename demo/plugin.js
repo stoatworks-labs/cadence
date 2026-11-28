@@ -222,8 +222,13 @@ vec4 deinterlace( int x, int r )
 	if( Display == 1 )
 	{
 		//One field on its own lines and nothing on the others: what a CRT
-		//shows in one field period.
-		return parity == ParityA ? rowOf( FieldA, x, r ) : vec4( 0.0, 0.0, 0.0, 1.0 );
+		//shows in one field period. Nothing is black at the field's OWN
+		//coverage, the alpha of its line beside this one: an opaque
+		//picture gets black lines, and a transparent one stays transparent
+		//instead of laying black stripes over every layer underneath.
+		if( parity == ParityA )
+			return rowOf( FieldA, x, r );
+		return vec4( 0.0, 0.0, 0.0, doubled( FieldA, x, r ).a );
 	}
 
 	if( Mode == 0 || Mode == 5 )
@@ -985,14 +990,14 @@ mountDemo({
     { id: 'mode', name: 'Mode', type: 'option', default: 0, group: 'Deinterlace',
       elements: ['Weave', 'Bob', 'Bob Linear', 'Blend', 'Adaptive', 'Inverse Telecine'],
       hint: 'Weave puts each field on its own lines, so a moving edge is in two places a field period apart. Bob line-doubles one field, Bob Linear interpolates it. Blend averages the two. Adaptive decides per pixel. Inverse Telecine tries to find the film frames again.' },
-    { id: 'threshold', name: 'Adaptive Threshold', type: 'standard', default: 0.15, group: 'Deinterlace',
+    { id: 'threshold', name: 'Motion Threshold', type: 'standard', default: 0.15, group: 'Deinterlace',
       display: (v) => `${v.toFixed(2)} (${Math.round(v * 255)}/255)`,
       hint: 'How far the woven and the interpolated answers may disagree before the pixel bobs. At 0 every non-identical pixel bobs and Adaptive IS Bob Linear; at 1 nothing can exceed it and Adaptive IS Weave. Both ends are pixel-exact, and cdtest --adaptive proves it.' },
     { id: 'lock', name: 'Lock Time', type: 'standard', default: 0.5, group: 'Deinterlace',
       display: seconds(lockSecondsFromParam),
       hint: 'The time constant the inverse telecine’s cadence scores settle with — and so how long after an edit it keeps weaving the wrong pair. Geometric, 0.05 s to 4 s.' },
     { id: 'showDecision', name: 'Show Decision', type: 'boolean', default: 0, group: 'Deinterlace',
-      hint: 'Paint the adaptive mask instead of the picture: white where the pixel bobbed, black where it wove, mid-grey on the rows the shown field already owns. The fastest way to see what Adaptive Threshold is actually doing.' },
+      hint: 'Paint the adaptive mask instead of the picture: white where the pixel bobbed, black where it wove, mid-grey on the rows the shown field already owns. The fastest way to see what Motion Threshold is actually doing.' },
 
     { id: 'display', name: 'Display', type: 'option', default: 0, group: 'Display',
       elements: ['Progressive', 'Fields'],
@@ -1011,7 +1016,8 @@ mountDemo({
 
   sources: ['grid', 'detail', 'scene', 'bars', 'ramp', 'spot'],
 
-  // Combinations chosen for this page. The plugin ships no factory presets, so
+  // Combinations chosen for this page. The plugin has no Preset control (its six
+  // presets live in Resolume's own preset menu, from presets/arena.json), so
   // unlike macroblock's these are not mirrored from a table in the repository —
   // every value is a real control at a real position, but the choice is ours.
   presets: {
@@ -1037,7 +1043,7 @@ mountDemo({
     'JavaScript has no float. The plugin’s conversions and the inverse telecine’s running average are 32-bit in C++ and 64-bit here, so Lock Time’s 447 ms and Break Interval’s 1.96 s agree with the plugin to about eight significant figures rather than exactly. The integer field arithmetic — which source frame a field carries, which lines it owns, which two fields get woven — has no such gap and agrees exactly.',
     'The clock is the browser’s, and only the clamping half of Clock.cpp survives. Frame deltas are held to the same 1/240 … 1/24 window the plugin holds its host’s to, so a backgrounded tab cannot emit forty fields in one frame. The rest of that file decides whether the host counts in seconds or milliseconds, which does not arise here. One visible consequence: Restart restarts the clip, not the field clock — the plugin’s clock is monotonic, and a host scrubbing backwards moves it forward by a 240th of a second, as this does.',
     'Changing the clip, the composition size or Field Source empties the ring, exactly as the plugin does on a resize: the ring is indexed modulo its own length, so changing that length reinterprets its contents rather than shuffling them. Give it a second afterwards — until it refills, every field falls back to the newest frame and the picture is briefly just the input.',
-    'The presets are this page’s own combinations. The plugin ships no factory preset table, so unlike some other demos in this fleet there is nothing here mirrored from the repository; every value is a real control at a real position, but the choice of which is ours.',
+    'The presets are this page’s own combinations. The plugin has no Preset control (its six presets live in Resolume’s own preset menu), so unlike some other demos in this fleet there is nothing here mirrored from the repository; every value is a real control at a real position, but the choice of which is ours.',
     'The plugin’s numerical proof — a bar moving v pixels a frame offset between the even and odd lines by exactly v, 2:3 read back out of the picture as A A B B B C C D D D, Adaptive at its two extremes matching Bob Linear and Weave byte for byte, and combing counted exactly by comparing the two fields’ source serials — is an offline harness in the repository. Nothing on this page measures anything.',
   ],
 

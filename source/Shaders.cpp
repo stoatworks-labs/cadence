@@ -172,8 +172,13 @@ vec4 deinterlace( int x, int r )
 	if( Display == 1 )
 	{
 		//One field on its own lines and nothing on the others: what a CRT
-		//shows in one field period.
-		return parity == ParityA ? rowOf( FieldA, x, r ) : vec4( 0.0, 0.0, 0.0, 1.0 );
+		//shows in one field period. Nothing is black at the field's OWN
+		//coverage, the alpha of its line beside this one: an opaque
+		//picture gets black lines, and a transparent one stays transparent
+		//instead of laying black stripes over every layer underneath.
+		if( parity == ParityA )
+			return rowOf( FieldA, x, r );
+		return vec4( 0.0, 0.0, 0.0, doubled( FieldA, x, r ).a );
 	}
 
 	if( Mode == 0 || Mode == 5 )

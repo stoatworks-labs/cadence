@@ -1,0 +1,150 @@
+{
+  "SW Cadence": {
+    "uid": "CD01",
+    "kind": "effect",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Opacity",
+        "type": "kept"
+      },
+      {
+        "name": "Field Source",
+        "type": "choice",
+        "options": [
+          "Split",
+          "Telecine",
+          "Cadence Break"
+        ],
+        "default": "Split",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Source Rate",
+        "type": "choice",
+        "options": [
+          "24",
+          "25",
+          "30",
+          "60"
+        ],
+        "default": "24",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Field Rate",
+        "type": "choice",
+        "options": [
+          "50",
+          "60"
+        ],
+        "default": "60",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 1.0
+      },
+      {
+        "name": "Field Order",
+        "type": "kept"
+      },
+      {
+        "name": "Swap Field Order",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Break Interval",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.4300000071525574
+      },
+      {
+        "name": "Break On Onset",
+        "type": "kept"
+      },
+      {
+        "name": "Audio",
+        "type": "kept"
+      },
+      {
+        "name": "Mode",
+        "type": "choice",
+        "options": [
+          "Weave",
+          "Bob",
+          "Bob Linear",
+          "Blend",
+          "Adaptive",
+          "Inverse Telecine"
+        ],
+        "default": "Weave",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Motion Threshold",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.15000000596046448
+      },
+      {
+        "name": "Lock Time",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Show Decision",
+        "type": "kept"
+      },
+      {
+        "name": "Display",
+        "type": "choice",
+        "options": [
+          "Progressive",
+          "Fields"
+        ],
+        "default": "Progressive",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Line Filter",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Mix",
+        "type": "kept"
+      }
+    ]
+  }
+}

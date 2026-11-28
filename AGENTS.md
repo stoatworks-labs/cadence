@@ -78,6 +78,9 @@ interlaced, this treats it as progressive and interlaces it again.
 | `source/Cadence.{h,cpp}` | The plugin: parameters, the ring, the field stream, the presentation rule. |
 | `source/PassBuffer.{h,cpp}` | An FBO that reallocates only when it has to and frees its colour texture. From afterglow. |
 | `source/Audio.{h,cpp}`, `source/Clock.{h,cpp}` | The FFT-buffer analyser and the host-clock unit measurement. From macroblock. |
+| `source/Diag.{h,cpp}` | The log file. Opened at `InitGL`, never in the constructor. |
+| `source/ArenaPresets.{h,cpp}`, `cmake/ArenaPresets.cmake` | The preset installer for Resolume's own menu. **Vendored** from stoatworks-backend/resolume-presets. |
+| `presets/arena.json` | The six presets, by hand. `presets/arena/**.xml` is built from it by the kit and compiled in. |
 | `tools/cdtest/` | The offline harness: renders, checks, benchmarks. |
 | `tools/sweep.py` | No control is silently dead. |
 | `tools/verify.sh` | All of it, from a fresh universal build. |
@@ -96,6 +99,129 @@ picture it can measure.
 ## Traps
 
 Roughly in the order they will bite.
+
+### ☠️ A draw is not a frame
+
+Resolume draws each instant two or three times — its preview, its output, a
+thumbnail — and `SetTime` hands over the same host time for each. Until v0.1.1
+every draw here was a frame: a new ring slot, a new field, and a 240th of a
+second on the clamped field clock. On this plugin that broke the *idea*, not just
+the speed. Under Split a field per draw meant the two fields Weave pairs came
+from the same picture, so **the default look never combed in Resolume**; at two
+draws Bob showed the same parity on every output frame and Swap Field Order had
+nothing to swap; under the telecine the field clock ran 1.25 to 1.5 times fast,
+and the ring held a half or a third of the time the cadence looks back over.
+None of it was visible in the harness, which drew each frame once.
+
+So `ProcessOpenGL` now asks first whether the host time has moved. A step under
+`kRepeatSeconds` (0.5 ms, i.e. 2000 fps) is a repeat: it composites again from
+the fields already in hand, with whatever the controls say now, and calls
+nothing in `advance()` — no clock, no audio analysis, no ring capture, no field.
+`lastHostTime` doesn't move on a repeat, so a run of tiny steps can't creep up
+into looking like a frame. More than `kMaxRepeats` (8) in a row is a host whose
+clock has stopped, and every draw counts again, as before. The step is tested in
+seconds once the clock unit is known and in raw units before, which is safe
+because a repeat is exactly 0 in both.
+
+`cdtest --repeat N` draws every frame N times at one host time and applies to
+every check. `verify.sh` runs comb, bob, pattern, swap, lock and ring with
+`--repeat 3`, and renders 11 looks drawn once and drawn three times and requires
+them byte-identical. Any new check that steps time has to pass under `--repeat`
+too.
+
+### ☠️ Hand the host its GL state back
+
+An effect runs in Resolume's context, and FFGL's contract is that the plugin
+leaves the default state behind it. Three things here didn't, all invisible in
+the picture this plugin draws and all capable of breaking someone else's:
+
+- **A ring texture left bound on unit 1.** `ffglex::ScopedSamplerActivation`
+  resets the active unit to **0** on exit, not to what it was. So with
+  interleaved `ScopedSamplerActivation( 1 )` / `Scoped2DTextureBinding` pairs,
+  the unit-1 binding is destroyed after the unit-2 activation has already reset
+  to 0, and unbinds unit 0 instead of its own. The SDK pattern is only right for
+  two units. The local `UnitTexture` binds on its unit and unbinds on **that**
+  unit, then returns to unit 0.
+- **`GL_PACK_ALIGNMENT` left at 1.** The detector's readback is one 16×1 row,
+  so alignment (which only spaces rows) never mattered to it, and setting it
+  changed every readback the host made afterwards. It's gone.
+- **The clear colour left at transparent black** by `PassBuffer::Clear`, which
+  runs inside `ProcessOpenGL` whenever the ring is rebuilt. It saves and
+  restores `GL_COLOR_CLEAR_VALUE` now, as it already did the framebuffer and
+  viewport.
+
+`cdtest --glstate` sets a host-chosen state before every draw (FFGL's default
+bindings plus a non-default clear colour, viewport and pack alignment) and counts
+every way the plugin left it different, across five mode cases.
+
+### ☠️ Where the input is transparent, the output is (0,0,0,0)
+
+Resolume hands an effect premultiplied alpha (measured on downpour, Arena 7.29).
+Display: Fields used to paint the lines a field doesn't own as opaque black, so a
+clip with a transparent background laid black stripes over every layer under it.
+The black is now at the alpha of the field's own neighbouring line: an opaque
+picture still gets black lines, a transparent one stays transparent.
+`cdtest --alpha` runs 18 mode/display/filter cases over a clear ground and
+requires every pixel to stay (0,0,0,0), and checks an opaque card under Fields
+still gets opaque black.
+
+### ☠️ Nothing slow, and no shell, in a constructor
+
+Arena 7.29 builds a new instance while it deinitialises the old plugin on
+another thread, and the SDK's `instantiateGL` reads its prototype again after the
+constructor returns: a slow constructor is the window the prototype gets deleted
+in (Spasis crashed exactly that way). The first `diag::init()` in a process used
+to run in the constructor and make the log folder with `mkdir -p` through
+`std::system` — a shell forked out of the host, about 7.1 ms, and broken by a
+quote in the home folder's name. It's in `InitGL` now, and the folder is made
+with `mkdir(2)` one component at a time. `cdtest --construct` times the first
+construction in a fresh process (12.2 µs on 2026-11-28) and fails over 1 ms.
+
+The one thing the constructor still does is the preset installer (see below),
+which is once per process and costs one small file read once installed.
+
+### ☠️ A parameter name is at most 16 characters, and renaming one resets it
+
+FFGL cuts a parameter name at 16 characters, and Resolume keeps a control by
+its name. "Adaptive Threshold" is 18, so Arena, its REST API, Companion and OSC
+only ever saw "Adaptive Thresho". It is **Motion Threshold** from v0.1.1, and
+the price is that a composition saved with the old name brings the control back
+at its default, 0.15. Get a name right before release: a rename is a reset in
+every saved show. `cdtest --set`, `tools/sweep.py`, `ci.yml`, the demo and
+`presets/arena.json` all find controls by name, so a rename touches every one.
+
+### Resolume's own preset menu
+
+From v0.1.1 the plugin writes six presets into
+`Documents/Resolume <Edition>/Presets/Video Effects/SW Cadence/`, so they
+appear in the dropdown at the top of the effect's panel. There is no Preset
+control in this plugin, so `presets/arena.json` is written **by hand** and is
+the only source; the fleet's preset kit
+(`stoatworks-backend/resolume-presets/arena_presets.py`) turns it into the XML
+that `cmake/ArenaPresets.cmake` compiles in. The workflow is: edit `arena.json` →
+`arena_presets.py build .` → rebuild → restart Arena (it reads the folder once,
+at startup) → `arena_presets.py check .`. `verify.sh` runs `build . --check`, so
+stale XML fails it.
+
+- Each preset writes every control except the `keep` list (Field Order, Break
+  On Onset, Audio, Show Decision, Mix, Arena's Opacity), so applying one gives
+  the same look whatever the effect was doing before.
+- The plain combing look (Split into Weave) is the default and deliberately not
+  a preset: Arena's reset gives it.
+- Swapped Field Order is paired with Bob, because under Weave a swap does
+  nothing (see below).
+- `source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake` are vendored;
+  fix the master in the backend and re-run its `sync.sh`.
+- The installer runs from the constructor because Arena lists presets after the
+  SDK's prototype instance and before any `InitGL`. It runs once per process,
+  only inside Arena or Avenue, never deletes, never overwrites a file it didn't
+  write, keeps the user's edits and deletions through a ledger in Application
+  Support (`%APPDATA%` on Windows), logs one line when it does any work, and
+  stops with `STOATWORKS_ARENA_PRESETS=off`. Its log callback calls
+  `diag::init()` itself, because that line can come before any `InitGL`.
+
+Checked in Arena 7.29 on macOS on 2026-11-28: all six listed and applied
+exactly. On Windows: WINDOWS_PENDING.
 
 ### ☠️ Never sample *between* two rows
 
@@ -172,7 +298,9 @@ one of those, so **allocating a buffer unbinds the input texture from the active
 unit**. Every `Ensure()` happens before anything binds a texture, and it has to
 stay that way. The symptom is the dangerous part: correct on every frame except
 the one that allocates — so it shows up once at load and once more each time a
-resize or a Field Source change rebuilds the ring.
+resize or a Field Source change rebuilds the ring. `ScopedSamplerActivation`
+has the same habit with the active unit, which is why texture bindings here go
+through `UnitTexture` (see "Hand the host its GL state back").
 
 ### `FFGLFBO::Release()` leaks the colour texture
 
@@ -268,6 +396,15 @@ current selection), and the proof that it happened is the plugin's own diag log,
 not the clip's effect list. On the 2026-09-21 run the effect was applied to the
 composition and `/api/v1/…/clips/1` still showed only `Transform` afterwards.
 
+On **Arena 7.29 on macOS** the preset kit's `check` adds effects to a layer
+through `/composition/layers/N/effects/video/add` and reads each instance's
+values back, and that worked for all six presets. But an effect on a layer with
+no clip playing is never drawn: the first 2026-11-28 contact sheet was shot that
+way, so the log had the constructor's lines and no `GL vendor` line from Arena,
+and the sheet was black throughout. A value read back is not a frame drawn. The
+retake, with the kit's `shots --picture` card playing under the effect, logged
+`GL vendor=Apple renderer=Apple M4 Max` and `initialised`.
+
 ---
 
 ## What is actually verified, and what is assumed
@@ -275,8 +412,10 @@ composition and `/api/v1/…/clips/1` still showed only `Transform` afterwards.
 ### Verified by measurement, on an M4 Max running macOS 26.4.1
 
 Everything below is `tools/verify.sh`, which builds the universal Release bundle
-from scratch and then asks it every question. All of it drives the **real plugin
-class** through the real FFGL sequence in a headless CGL context.
+from scratch and then asks it every question: 31 checks in about fifteen
+seconds, or 28 without oxbow. All of it drives the **real plugin class** through
+the real FFGL sequence in a headless CGL context. The figures date from
+2026-09-21 unless marked v0.1.1 (2026-11-28).
 
 - **Combing is exactly `v`.** A bar moving v px/frame: 1,980 rows checked per
   speed at v = 1, 3 and 7, largest error **0 px**, and the even/odd offset is v
@@ -303,6 +442,18 @@ class** through the real FFGL sequence in a headless CGL context.
   stale pixels, no crash.
 - **No dead controls.** All **14** swept parameters measurably change the
   picture, each with the context that makes it mean anything.
+- **Repeat draws change nothing (v0.1.1).** comb, bob, pattern, swap, lock and
+  ring all pass with every frame drawn three times at one host time, and 11 of
+  11 looks are byte-identical drawn once and drawn three times.
+- **The host's GL state comes back (v0.1.1).** Five mode cases, `InitGL` and 40
+  draws each, **0** bindings or settings left changed.
+- **Transparent stays transparent (v0.1.1).** 18 mode/display/filter cases over
+  a clear ground, worst **0** pixels not (0,0,0,0); an opaque card under Fields
+  has 259,200 unlit pixels, all opaque black.
+- **The constructor takes microseconds (v0.1.1).** The first in a fresh process
+  12.2 µs, the slowest of 50 19.2 µs, against 7.1 ms before.
+- **The preset XML is current (v0.1.1).** The XML compiled in matches
+  `presets/arena.json` (the kit's `build . --check`).
 - **The build is universal and registers.** `lipo` reports `x86_64 arm64`, `nm`
   finds `_plugMain`, the plist names the binary that is there and the bundle
   ad-hoc signs.
@@ -311,17 +462,20 @@ class** through the real FFGL sequence in a headless CGL context.
 - **The render cost**, `cdtest --bench`, 60 frames after a 20-frame warm-up with
   `glFinish` on both sides:
 
-  | | ms/frame | % of a 60 fps frame |
-  | --- | --- | --- |
-  | 1280×720 | 0.227 | 1.4% |
-  | 1920×1080 | 0.532 | 3.2% |
-  | 2560×1440 | 1.008 | 6.0% |
-  | 3840×2160 | 2.143 | 12.9% |
+  | | ms/frame (2026-09-21) | ms/frame (v0.1.1, 2026-11-28) | % of a 60 fps frame |
+  | --- | --- | --- | --- |
+  | 1280×720 | 0.227 | 0.211 | 1.3% |
+  | 1920×1080 | 0.532 | 0.515 | 3.1% |
+  | 2560×1440 | 1.008 | 0.927 | 5.6% |
+  | 3840×2160 | 2.143 | 2.128 | 12.8% |
 
   Inverse Telecine costs more, because it adds a diff, a reduce and a
   **synchronous readback** per field: 0.709 / 0.857 / 1.455 / 3.181 ms at the
-  same four rasters. The readback is the reason, and it is a deliberate trade —
-  the alternative is a fence and a frame of extra latency in the detector.
+  same four rasters on 2026-09-21 (not re-measured for v0.1.1). The readback is
+  the reason, and it is a deliberate trade — the alternative is a fence and a
+  frame of extra latency in the detector. The harness draws each frame once; in
+  Resolume a repeat draw now costs the composite alone, since it skips the
+  capture, the diff, the reduce and the readback.
 
 ### Verified in a real host: Resolume Arena 7.27.1 on Windows, 2026-09-21
 
@@ -358,16 +512,40 @@ What that run did **not** show: no GPU was involved anywhere, so it says nothing
 about performance on Windows and **no frame timing was taken there** — the
 ms/frame table above is macOS only. No real audio reached the plugin in Arena. No
 long session, no composition save/reload and no preset recall in the host. The
-effect was applied to the **composition**, not to a clip.
+effect was applied to the **composition**, not to a clip. That was v0.1.0; v0.1.1
+on Windows: WINDOWS_PENDING.
+
+### Loaded in a real host: Resolume Arena 7.29 on macOS, 2026-11-28
+
+A local v0.1.1 build, M4 Max, driven through Arena's REST API:
+
+- **Arena loads the bundle and the preset installer runs.** At Arena's start the
+  log has `plugin loaded` and `arena presets: …/Documents/Resolume Arena/Presets:
+  6 written, 0 updated, 0 unchanged, …, 0 failed`.
+- **The six presets are in Resolume's menu and apply exactly.**
+  `arena_presets.py check` (stoatworks-backend/resolume-presets): every preset
+  listed under the effect, and adding the effect with each gives exactly the
+  values `presets/arena.json` asks for.
+
+- **It runs on a GPU in Resolume.** Over the kit's still test card it ran on
+  the Apple M4 Max (`GL vendor` and `initialised` in the log), and CRT Fields
+  drew its field lines in the contact sheet.
+
+What it did **not** show: combing, judder or a mis-lock. On a still card both
+fields of every pair are the same picture, so the motion looks show the card
+unchanged. The repeat-draw, GL-state, alpha and constructor fixes are proved in
+`cdtest`, not by measuring Arena.
 
 ### Assumed, or not done
 
-- ☠️ **It has never run on a GPU in Resolume**, and has **never been instantiated
-  in Arena on macOS** — nor installed into Extra Effects there. Everything the
-  Windows run proved, it proved on a software rasteriser: registration, load,
-  instantiation, shader compilation, the parameter groups in the inspector and
-  the host's clock unit. What a real GPU driver does with these shaders, and what
-  the macOS bundle does in front of Arena, are both still untested.
+- ☠️ **Nobody has watched it comb moving video in Resolume.** Arena 7.29 on
+  macOS ran it on a GPU, but only over a still card (see above).
+  Everything the Windows run proved, it proved on a software rasteriser:
+  registration, load, instantiation, shader compilation, the parameter groups in
+  the inspector and the host's clock unit. A real Windows GPU driver inside
+  Resolume is still untested.
+- ☠️ **Below 24 fps every frame counts as a jump in time**, so Break On Onset
+  can't fire and the telecine's clock runs slow. Known in v0.1.1 and not fixed.
 - ☠️ **The audio path has only ever seen a synthetic click train.** Break On
   Onset works against `--tone`, which pushes a spectrum through the same call
   Resolume uses, but no real music has driven it — no real audio reached the
@@ -378,7 +556,7 @@ effect was applied to the **composition**, not to a clip.
   is macOS-only: Windows is built only by the release workflow, on a tag. The DLL
   that ran in Arena was built by hand in the Parallels guest, not by that job, so
   the released Windows binary has never been in front of a host.
-- **No OpenFX port.** Not required for 0.1.0.
+- **No OpenFX port.** Not required for 0.1.x.
 - **The browser demo's CPU half is a hand port that nothing checks but a
   reader.** `demo/tools/check_shaders.py` proves the five shaders in
   `demo/plugin.js` are `source/Shaders.cpp` character for character, and
@@ -401,12 +579,15 @@ effect was applied to the **composition**, not to a clip.
   — so do not hand-edit it. `ATTRIBUTIONS.md` is still a provisional hand copy in
   the shape the fleet's sync scripts generate, because
   `sync-attributions.py`'s master lists do not know this repo yet.
-- **No factory presets.** The fleet's preset mechanism — and the
+- **No Preset control.** The fleet's in-plugin preset mechanism — and the
   host-restatement bug it exists to survive — is deliberately not here: with
-  fifteen controls and four groups there is nothing a preset would say that the
-  defaults and one dropdown do not. If presets are added later, copy the
-  `hostValues[]` pattern from afterglow whole, including `seedHostValues()`
-  running *before* `applyPreset` can.
+  fifteen controls and four groups there is nothing a Preset dropdown would say
+  that the defaults and the Mode dropdown do not. The six looks worth naming
+  live in Resolume's own preset menu instead (see the trap above), which needs
+  no control at all. If a Preset control is added later, copy the `hostValues[]`
+  pattern from afterglow whole, including `seedHostValues()` running *before*
+  `applyPreset` can, and generate `arena.json` from its table instead of keeping
+  two by hand.
 - **The 4:2:2 chroma question is not addressed.** Real interlaced video in 4:2:0
   has its chroma sited per field, which is a whole second artefact. Everything
   here is RGB.
@@ -471,10 +652,15 @@ effect was applied to the **composition**, not to a clip.
   **Restart restarts the clip and not the field clock**, which is the plugin's
   own behaviour — its clock is monotonic, and a host scrubbing backwards moves
   it forward by a 240th of a second.
-- **The page's presets are the page's**, and the disclosure says so. This plugin
-  ships no factory preset table (see above), so unlike macroblock's there is
-  nothing in the repository for them to mirror. Every value in one is a real
-  control at a real position; the choice of which is the page's.
+- **The page's presets are the page's**, and the disclosure says so. When the
+  page was written the plugin shipped no presets at all, so unlike macroblock's
+  there was nothing in the repository for them to mirror. Every value in one is
+  a real control at a real position; the choice of which is the page's. Since
+  v0.1.1 the plugin has six presets in Resolume's own menu, and the page's
+  disclosure ("The plugin ships no factory preset table") is out of date: it
+  still doesn't mirror them, but it should stop saying there are none.
+- **The repeat-draw guard is not in the page**, because a browser draws each
+  frame once. The v0.1.1 Fields alpha change and the Motion Threshold name are.
 
 ### `--pipe`, 2026-09-21
 
