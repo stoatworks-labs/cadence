@@ -162,7 +162,7 @@ source; there is no table tool.
   and is off with `STOATWORKS_ARENA_PRESETS=off`. `presetLog` calls
   `diag::init()` itself because that first constructor comes before any `InitGL`.
 - Checked on macOS in Arena 7.29 on 2026-11-28: all six listed and applied
-  exactly. Windows: WINDOWS_PENDING.
+  exactly. Windows: in Arena 7.27.1 in a virtual machine with no graphics card, the CI build loads with all 20 controls as they should be, draws, and lists all six presets, each recalling exactly.
 
 ## Browser demo
 
@@ -211,7 +211,7 @@ name), so the page is stale until that lands on `main`.
   looks show the card unchanged, as they must on a still. A first contact sheet
   shot with no clip under the effect was black and the log had no `GL vendor`
   line: an effect with nothing playing under it is never drawn.
-- v0.1.1 on Windows: WINDOWS_PENDING.
+- v0.1.1 on Windows: in Arena 7.27.1 in a virtual machine with no graphics card, the CI build loads with all 20 controls as they should be, draws, and lists all six presets, each recalling exactly.
 - Arena lists it under its `idstring` `CD01`. On 7.27.1 its add-effect REST
   endpoint returned 200 without adding anything, so it was instantiated from
   Arena's own effects browser; on 7.29 the preset kit adds effects through REST
@@ -223,7 +223,6 @@ name), so the page is stale until that lands on `main`.
 ## Not done yet
 - **Never watched combing moving video in Resolume**: the Arena 7.29 run on macOS
   was over a still card.
-- v0.1.1 on Windows: WINDOWS_PENDING.
 - No frame timing in any host; no long session or composition save/reload in
   the host; no real audio in the host.
 - Below 24 fps every frame counts as a jump in time, so Break On Onset can't

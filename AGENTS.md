@@ -221,7 +221,7 @@ stale XML fails it.
   `diag::init()` itself, because that line can come before any `InitGL`.
 
 Checked in Arena 7.29 on macOS on 2026-11-28: all six listed and applied
-exactly. On Windows: WINDOWS_PENDING.
+exactly. On Windows: in Arena 7.27.1 in a virtual machine with no graphics card, the CI build loads with all 20 controls as they should be, draws, and lists all six presets, each recalling exactly.
 
 ### ☠️ Never sample *between* two rows
 
@@ -513,7 +513,7 @@ about performance on Windows and **no frame timing was taken there** — the
 ms/frame table above is macOS only. No real audio reached the plugin in Arena. No
 long session, no composition save/reload and no preset recall in the host. The
 effect was applied to the **composition**, not to a clip. That was v0.1.0; v0.1.1
-on Windows: WINDOWS_PENDING.
+on Windows: in Arena 7.27.1 in a virtual machine with no graphics card, the CI build loads with all 20 controls as they should be, draws, and lists all six presets, each recalling exactly.
 
 ### Loaded in a real host: Resolume Arena 7.29 on macOS, 2026-11-28
 

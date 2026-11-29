@@ -12,7 +12,7 @@
 > Windows**, with its shaders compiling, but on a **software rasteriser**, not a GPU.
 > v0.1.1 has run in **Arena 7.29 on macOS** on an Apple GPU, where its six presets
 > install, list and apply exactly, but only over a still picture: nobody has yet
-> watched it comb moving video in Resolume. v0.1.1 on Windows: WINDOWS_PENDING.
+> watched it comb moving video in Resolume. v0.1.1 on Windows: in Arena 7.27.1 in a virtual machine with no graphics card, the CI build loads with all 20 controls as they should be, draws, and lists all six presets, each recalling exactly.
 > Check it in your own rig before you trust it in a show.
 
 Interlace, pulldown, and every way a deinterlacer gets it wrong, as an FFGL
@@ -225,7 +225,7 @@ were checked there through the REST API. The contact sheet was shot over a still
 test card: CRT Fields draws its field lines, and the motion looks show the card
 unchanged, as they should when both fields of every pair are the same picture.
 So it has run on a GPU in Resolume, but nobody has watched it comb **moving
-video** there. v0.1.1 on Windows: WINDOWS_PENDING. Nothing was timed in a host;
+video** there. v0.1.1 on Windows: in Arena 7.27.1 in a virtual machine with no graphics card, the CI build loads with all 20 controls as they should be, draws, and lists all six presets, each recalling exactly. Nothing was timed in a host;
 the render cost below is the harness on macOS.
 
 Everything else below is the offline harness, which drives the real plugin class
@@ -257,7 +257,7 @@ built beside the checkout.
 | Headless on x64 Windows | `oxbow selftest`: **120 frames, gl error 0x0, PASS**, 921,600 of 921,600 pixels lit |
 | Host clock unit | seconds under oxbow, **milliseconds** under Arena — the detector met a real host for the first time |
 | In Resolume Arena 7.29 (macOS, v0.1.1) | loaded at Arena's start, wrote its six presets into the preset folder (one log line); all six listed under the effect, and adding it with each gives exactly the values `presets/arena.json` asks for. Ran on the GPU over a still card: see above |
-| v0.1.1 on Windows | WINDOWS_PENDING |
+| v0.1.1 on Windows | in Arena 7.27.1 in a virtual machine with no graphics card, the CI build loads with all 20 controls as they should be, draws, and lists all six presets, each recalling exactly |
 | Render cost (macOS) | **0.52 ms/frame at 1080p**, 2.13 ms at 4K on 2026-11-28 (0.53 and 2.14 on 2026-09-21; 0.86 and 3.18 in Inverse Telecine, which adds a readback per field, measured then) |
 
 **Not done:** never watched combing moving video in Resolume (the Arena run on
