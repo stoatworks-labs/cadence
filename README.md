@@ -64,15 +64,15 @@ Resolume FFT parameter and a browser hasn't got one.
 
 ## Download
 
-**[v0.1.0](https://github.com/stoatworks-labs/cadence/releases/tag/v0.1.0)** — prebuilt for macOS and Windows. Pick your platform:
+**[v0.1.1](https://github.com/stoatworks-labs/cadence/releases/tag/v0.1.1)** — prebuilt for macOS and Windows. Pick your platform:
 
 <details>
 <summary><b>macOS</b> — Universal (Apple Silicon + Intel)</summary>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| Universal (Apple Silicon + Intel) · .dmg disk image | [`cadence-0.1.0-macos-universal.dmg`](https://github.com/stoatworks-labs/cadence/releases/download/v0.1.0/cadence-0.1.0-macos-universal.dmg) | 213 KB |
-| Universal (Apple Silicon + Intel) · .zip archive | [`cadence-macos-universal.zip`](https://github.com/stoatworks-labs/cadence/releases/latest/download/cadence-macos-universal.zip) | 177 KB |
+| Universal (Apple Silicon + Intel) · .dmg disk image | [`cadence-0.1.1-macos-universal.dmg`](https://github.com/stoatworks-labs/cadence/releases/download/v0.1.1/cadence-0.1.1-macos-universal.dmg) | 474 KB |
+| Universal (Apple Silicon + Intel) · .zip archive | [`cadence-macos-universal.zip`](https://github.com/stoatworks-labs/cadence/releases/latest/download/cadence-macos-universal.zip) | 197 KB |
 
 </details>
 
@@ -81,14 +81,14 @@ Resolume FFT parameter and a browser hasn't got one.
 
 | Build | Download | Size |
 | --- | --- | --- |
-| x64 · .exe installer | [`cadence-0.1.0-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/cadence/releases/download/v0.1.0/cadence-0.1.0-windows-x86_64-setup.exe) | 221 KB |
-| x64 · .zip archive | [`cadence-windows-x86_64.zip`](https://github.com/stoatworks-labs/cadence/releases/latest/download/cadence-windows-x86_64.zip) | 113 KB |
+| x64 · .exe installer | [`cadence-0.1.1-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/cadence/releases/download/v0.1.1/cadence-0.1.1-windows-x86_64-setup.exe) | 267 KB |
+| x64 · .zip archive | [`cadence-windows-x86_64.zip`](https://github.com/stoatworks-labs/cadence/releases/latest/download/cadence-windows-x86_64.zip) | 139 KB |
 
 </details>
 
 All builds, checksums and release notes: [github.com/stoatworks-labs/cadence/releases](https://github.com/stoatworks-labs/cadence/releases).
 
-macOS builds are signed and notarised and open normally. The Windows builds are unsigned, so SmartScreen warns once.
+The Windows builds are unsigned, so SmartScreen warns once.
 
 <!-- downloads:end -->
 
